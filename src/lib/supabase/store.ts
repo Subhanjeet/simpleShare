@@ -12,15 +12,17 @@ import {
 } from "./mock-store";
 
 export function getSupabaseEnv() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-  const anonKey =
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
+  const anonKey = (
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    "";
-  const serviceKey =
+    ""
+  ).trim();
+  const serviceKey = (
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SECRET_KEY ||
-    "";
+    ""
+  ).trim();
 
   const key = serviceKey || anonKey;
 
@@ -90,11 +92,27 @@ export async function isCodeAvailable(rawCode: string): Promise<{ available: boo
 
   const normalizedCode = validation.data;
   const supabase = getSupabaseAdmin();
-  const { data: room } = await supabase
+  const { data: room, error: selectError } = await supabase
     .from("share_rooms")
     .select("id, room_code, expires_at, status")
     .ilike("room_code", normalizedCode)
     .single();
+
+  if (selectError && selectError.code !== "PGRST116") {
+    const { url } = getSupabaseEnv();
+    let hostname = "unknown";
+    try {
+      hostname = new URL(url).hostname;
+    } catch {}
+    console.error(
+      `[Supabase Diagnostic] Select room failed for hostname '${hostname}'. Error: ${selectError.message} (code: ${selectError.code || "none"})`
+    );
+
+    if (process.env.NODE_ENV !== "production" && selectError.message?.includes("fetch failed")) {
+      console.warn("[Dev Fallback] Supabase connection failed in local dev environment. Falling back to mock store for code availability.");
+      return mockIsCodeAvailable(rawCode);
+    }
+  }
 
   if (!room) {
     return { available: true };
@@ -152,9 +170,30 @@ export async function createRoomInStore(
     .single();
 
   if (roomError || !roomData) {
+    const { url, serviceKey, key } = getSupabaseEnv();
+    let hostname = "unknown";
+    try {
+      hostname = new URL(url).hostname;
+    } catch {}
+    console.error(
+      `[Supabase Diagnostic] Insert room failed for hostname '${hostname}'. ServiceKeyPresent: ${Boolean(
+        serviceKey
+      )}, KeyPresent: ${Boolean(key)}. Error: ${roomError?.message || "No data returned"}`
+    );
+
+    if (process.env.NODE_ENV !== "production" && (roomError?.message?.includes("fetch failed") || !roomError?.code)) {
+      console.warn("[Dev Fallback] Supabase connection failed in local dev environment. Falling back to mock store.");
+      return mockCreateRoom(uploaderName, filesData, customCode);
+    }
+
     if (roomError?.code === "23505" || roomError?.message?.includes("unique constraint")) {
       throw new Error("Code already in use. Please choose another.");
     }
+
+    if (roomError?.message?.includes("fetch failed")) {
+      throw new Error(`Failed to reach Supabase at ${hostname}. Please verify your NEXT_PUBLIC_SUPABASE_URL environment variable in Vercel.`);
+    }
+
     throw new Error(`Failed to create room in Supabase: ${roomError?.message || "Unknown error"}`);
   }
 
