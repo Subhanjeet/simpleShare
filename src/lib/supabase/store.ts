@@ -52,6 +52,49 @@ export class StoreError extends Error {
   }
 }
 
+function describeDatabaseError(
+  error: { code?: string | null; message?: string | null } | null | undefined,
+  fallback: string
+): StoreError {
+  const code = (error?.code || "").trim();
+
+  if (code === "23505") {
+    return new StoreError(409, "Code already in use. Please choose another.");
+  }
+  if (code === "42501") {
+    return new StoreError(
+      500,
+      "Database permission denied [42501]. Verify SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY in Vercel."
+    );
+  }
+  if (code === "23514") {
+    return new StoreError(
+      500,
+      "Database constraint rejected the row [23514]. Run the latest Supabase migration SQL."
+    );
+  }
+  if (code === "42703" || code === "PGRST204") {
+    return new StoreError(
+      500,
+      `Database column missing or schema cache outdated [${code}]. Run the latest Supabase migration SQL.`
+    );
+  }
+  if (code === "42P01" || code === "PGRST205") {
+    return new StoreError(
+      500,
+      `Database table missing [${code}]. Run supabase/schema.sql in Supabase SQL Editor.`
+    );
+  }
+  if (code === "PGRST301" || code === "PGRST302") {
+    return new StoreError(
+      500,
+      `Supabase authentication failed [${code}]. Check your API key in Vercel.`
+    );
+  }
+
+  return new StoreError(500, code ? `${fallback} [${code}]` : fallback);
+}
+
 export function getSupabaseEnv() {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
   const anonKey = (
@@ -249,7 +292,7 @@ export async function isCodeAvailable(
     .maybeSingle();
 
   if (selectError) {
-    throw new StoreError(500, "Failed to verify room code availability.");
+    throw describeDatabaseError(selectError, "Failed to verify room code availability.");
   }
 
   if (!room) {
@@ -285,7 +328,7 @@ async function allocateUniqueRoomCode(
       .maybeSingle();
 
     if (error) {
-      throw new StoreError(500, "Failed to generate a unique room code.");
+      throw describeDatabaseError(error, "Failed to generate a unique room code.");
     }
 
     if (!existing) {
@@ -343,10 +386,7 @@ export async function prepareRoomUpload(
     .single();
 
   if (roomError || !roomData) {
-    if (roomError?.code === "23505" || roomError?.message?.includes("unique")) {
-      throw new StoreError(409, "Code already in use. Please choose another.");
-    }
-    throw new StoreError(500, "Failed to initialize upload room.");
+    throw describeDatabaseError(roomError, "Failed to initialize upload room.");
   }
 
   const createdPaths: string[] = [];
@@ -411,7 +451,7 @@ export async function prepareRoomUpload(
       .insert(fileRows);
 
     if (filesInsertError) {
-      throw new StoreError(500, "Failed to save upload metadata.");
+      throw describeDatabaseError(filesInsertError, "Failed to save upload metadata.");
     }
   } catch (err) {
     try {
@@ -461,6 +501,8 @@ export async function confirmRoomUpload(
       const msg = err instanceof Error ? err.message : "Failed to confirm upload.";
       const status = msg.toLowerCase().includes("unauthorized")
         ? 403
+        : msg.toLowerCase().includes("no longer pending")
+        ? 409
         : msg.toLowerCase().includes("expired")
         ? 410
         : 400;
