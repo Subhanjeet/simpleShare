@@ -7,9 +7,10 @@ import { FileText, FileArchive, Image as ImageIcon, FileCode, Film, Music } from
 interface FileCardProps {
   file: SharedFile;
   roomCode: string;
+  onDownloadError?: (message: string) => void;
 }
 
-export const FileCard: React.FC<FileCardProps> = ({ file, roomCode }) => {
+export const FileCard: React.FC<FileCardProps> = ({ file, roomCode, onDownloadError }) => {
   const getFileIcon = (mimeType: string, filename: string) => {
     const ext = filename.split(".").pop()?.toLowerCase() || "";
     if (mimeType.startsWith("image/") || ["jpg", "jpeg", "png", "gif", "webp", "svg"].includes(ext)) {
@@ -53,6 +54,7 @@ export const FileCard: React.FC<FileCardProps> = ({ file, roomCode }) => {
           fileName={file.original_name}
           variant="secondary"
           size="sm"
+          onError={onDownloadError}
         />
       </div>
     </div>

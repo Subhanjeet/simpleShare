@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef, useCallback, useEffect } from "react";
 import {
   FileUploader,
   FileList,
@@ -13,6 +13,7 @@ import {
 } from "@/components";
 import { SelectedFileItem, ShareRoom } from "@/types";
 import { getLimitsFromEnv } from "@/lib/validation/room";
+import { prepareAndUploadRoom } from "@/lib/upload/direct-upload";
 import { Upload, CircleAlert } from "lucide-react";
 import { motion } from "framer-motion";
 
@@ -20,6 +21,7 @@ export default function HomePage() {
   const [selectedFiles, setSelectedFiles] = useState<SelectedFileItem[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadStatusText, setUploadStatusText] = useState("Preparing secure upload...");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [createdRoom, setCreatedRoom] = useState<ShareRoom | null>(null);
   const [codeOption, setCodeOption] = useState<CodeOptionResult>({
@@ -28,12 +30,38 @@ export default function HomePage() {
     isValid: true,
   });
 
+  const abortControllerRef = useRef<AbortController | null>(null);
   const limits = getLimitsFromEnv();
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const handleCodeOptionChange = useCallback((result: CodeOptionResult) => {
+    setCodeOption(result);
+  }, []);
 
   const handleFilesSelected = (incomingFiles: File[]) => {
     setErrorMessage(null);
+    const maxFileSizeBytes = limits.maxFileSizeMB * 1024 * 1024;
+
+    for (const file of incomingFiles) {
+      if (file.size <= 0) {
+        setErrorMessage(`File "${file.name}" is empty and cannot be uploaded.`);
+        return;
+      }
+      if (file.size > maxFileSizeBytes) {
+        setErrorMessage(
+          `File "${file.name}" exceeds the maximum individual limit of ${limits.maxFileSizeMB} MB.`
+        );
+        return;
+      }
+    }
+
     const newItems: SelectedFileItem[] = incomingFiles.map((file) => ({
-      id: `${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       file,
       name: file.name,
       size: file.size,
@@ -69,41 +97,35 @@ export default function HomePage() {
     if (selectedFiles.length === 0) return;
     if (codeOption.codeType === "custom" && !codeOption.isValid) return;
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setIsUploading(true);
-    setUploadProgress(15);
+    setUploadProgress(0);
+    setUploadStatusText("Preparing secure upload...");
     setErrorMessage(null);
 
     try {
-      const formData = new FormData();
-      formData.append("uploaderName", "A friend");
-      formData.append("codeType", codeOption.codeType);
-      if (codeOption.codeType === "custom") {
-        formData.append("customCode", codeOption.customCode);
-      }
-
-      selectedFiles.forEach((item) => {
-        formData.append("files", item.file);
+      const room = await prepareAndUploadRoom({
+        uploaderName: "A friend",
+        codeType: codeOption.codeType,
+        customCode: codeOption.customCode,
+        selectedFiles,
+        signal: controller.signal,
+        onProgress: (state) => {
+          setUploadProgress(state.percent);
+          setUploadStatusText(state.statusText);
+        },
       });
-
-      setUploadProgress(45);
-      const res = await fetch("/api/rooms/create", {
-        method: "POST",
-        body: formData,
-      });
-
-      setUploadProgress(85);
-      const json = await res.json();
-
-      if (!res.ok || json.error) {
-        throw new Error(json.error || "Upload failed");
-      }
 
       setUploadProgress(100);
-      setCreatedRoom(json.data.room);
+      setCreatedRoom(room);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to upload files";
       setErrorMessage(msg);
+      setUploadProgress(0);
     } finally {
+      abortControllerRef.current = null;
       setIsUploading(false);
     }
   };
@@ -142,6 +164,7 @@ export default function HomePage() {
             onReset={() => {
               setCreatedRoom(null);
               setSelectedFiles([]);
+              setUploadProgress(0);
             }}
           />
         ) : (
@@ -162,12 +185,17 @@ export default function HomePage() {
 
             {selectedFiles.length > 0 && !isUploading && (
               <CodeOptionSelector
-                onChange={setCodeOption}
+                onChange={handleCodeOptionChange}
                 isDisabled={isUploading}
               />
             )}
 
-            {isUploading && <UploadProgress progress={uploadProgress} />}
+            {isUploading && (
+              <UploadProgress
+                progress={uploadProgress}
+                statusText={uploadStatusText}
+              />
+            )}
 
             {selectedFiles.length > 0 && !isUploading && (
               <div className="flex justify-end pt-1">

@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isCodeAvailable } from "@/lib/supabase/store";
+import { isCodeAvailable, StoreError } from "@/lib/supabase/store";
 import { customCodeSchema } from "@/lib/validation/room";
+import {
+  CHECK_CODE_RATE_LIMIT,
+  buildRateLimitHeaders,
+  checkRateLimit,
+  getClientIp,
+} from "@/lib/security/rate-limit";
 import { ApiResponse } from "@/types";
 
 export const dynamic = "force-dynamic";
@@ -9,6 +15,15 @@ export async function GET(
   req: NextRequest
 ): Promise<NextResponse<ApiResponse<{ available: boolean; reason?: string }>>> {
   try {
+    const clientIp = getClientIp(req.headers);
+    const rateLimit = checkRateLimit(`rooms:check-code:${clientIp}`, CHECK_CODE_RATE_LIMIT);
+    if (!rateLimit.isAllowed) {
+      return NextResponse.json(
+        { data: null, error: "Too many code checks. Please slow down." },
+        { status: 429, headers: buildRateLimitHeaders(rateLimit) }
+      );
+    }
+
     const { searchParams } = new URL(req.url);
     const code = searchParams.get("code");
 
@@ -36,7 +51,15 @@ export async function GET(
     const result = await isCodeAvailable(validation.data);
     return NextResponse.json({ data: result, error: null }, { status: 200 });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to check code availability";
-    return NextResponse.json({ data: null, error: message }, { status: 500 });
+    if (err instanceof StoreError) {
+      return NextResponse.json(
+        { data: null, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    return NextResponse.json(
+      { data: null, error: "Failed to check code availability." },
+      { status: 500 }
+    );
   }
 }

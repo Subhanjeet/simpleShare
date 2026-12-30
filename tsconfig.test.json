@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "es2020",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "outDir": "./dist/tests-out",
+    "rootDir": ".",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "noEmit": false,
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": [
+    "tests/**/*.ts",
+    "src/lib/validation/room.ts",
+    "src/lib/security/**/*.ts",
+    "src/lib/supabase/server.ts",
+    "src/lib/supabase/mock-store.ts",
+    "src/lib/utils/format.ts",
+    "src/types/**/*.ts"
+  ]
+}

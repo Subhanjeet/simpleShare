@@ -7,7 +7,7 @@ import { FileCard } from "@/components/room/FileCard";
 import { DownloadButton } from "@/components/room/DownloadButton";
 import { ExpiryTimer } from "@/components/room/ExpiryTimer";
 import { ExpiredRoom } from "@/components/room/ExpiredRoom";
-import { Loader2, Share2, FolderDown } from "lucide-react";
+import { Loader2, Share2, FolderDown, CircleAlert } from "lucide-react";
 import { motion } from "framer-motion";
 
 export default function RoomPage() {
@@ -18,6 +18,7 @@ export default function RoomPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isExpired, setIsExpired] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!code) return;
@@ -39,7 +40,7 @@ export default function RoomPage() {
         }
 
         setRoom(json.data.room);
-      } catch (err) {
+      } catch {
         setErrorMessage("Failed to load room details");
       } finally {
         setIsLoading(false);
@@ -101,6 +102,13 @@ export default function RoomPage() {
         </div>
       </div>
 
+      {downloadError && (
+        <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-800/50 flex items-center space-x-3 text-rose-300 text-sm shadow-lg">
+          <CircleAlert className="w-5 h-5 flex-shrink-0 text-rose-400" />
+          <span className="font-medium">{downloadError}</span>
+        </div>
+      )}
+
       {/* Shared File List */}
       <div className="space-y-3">
         <h3 className="text-sm font-semibold text-white px-1 flex items-center space-x-2">
@@ -114,7 +122,12 @@ export default function RoomPage() {
           </div>
         ) : (
           room.files?.map((file) => (
-            <FileCard key={file.id} file={file} roomCode={room.room_code} />
+            <FileCard
+              key={file.id}
+              file={file}
+              roomCode={room.room_code}
+              onDownloadError={(msg) => setDownloadError(msg)}
+            />
           ))
         )}
       </div>
@@ -127,6 +140,7 @@ export default function RoomPage() {
             isDownloadAll
             variant="primary"
             size="lg"
+            onError={(msg) => setDownloadError(msg)}
           />
         </div>
       )}
